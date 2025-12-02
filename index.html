@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Multiplayer Eşleşme Tahmini</title>
+    <style>
+        /* ... (CSS Kodları Aynı Kalacak) ... */
+        body { font-family: Arial, sans-serif; text-align: center; padding: 50px; background-color: #f4f4f9; }
+        #game-container { max-width: 600px; margin: 0 auto; background: #fff; padding: 30px; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        h1 { color: #333; }
+        #status { margin: 20px 0; font-size: 1.1em; color: #007bff; font-weight: bold; }
+        #guesses { margin-top: 20px; text-align: left; background: #e9ecef; padding: 15px; border-radius: 4px; }
+        .guess-item { padding: 5px 0; border-bottom: 1px solid #ccc; }
+        .guess-item:last-child { border-bottom: none; }
+        input[type="number"] { padding: 10px; width: 150px; margin-right: 10px; border: 1px solid #ccc; border-radius: 4px; }
+        button { padding: 10px 20px; background-color: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background-color: #218838; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <h1>🤝 Eşleşme Tahmini Oyunu</h1>
+        <p>Rakibinizin ne tahmin edeceğini yazın. Tahminleriniz eşleşirse kazanırsınız!</p>
+        
+        <div id="player-info">
+            <p>Oyuncu ID'niz: <strong id="player-id">Bağlanıyor...</strong></p>
+            <p>Aktif Oyuncu Sayısı: <strong id="player-count">0</strong></p>
+        </div>
+        
+        <hr>
+
+        <div id="guess-input">
+            <input type="number" id="guess" placeholder="Tahmininizi girin">
+            <button onclick="sendGuess()" id="guess-button" disabled>Tahmin Et</button>
+        </div>
+
+        <p id="status">Oyuncu bekleniyor...</p>
+
+        <div id="guesses">
+            <h3>Tur Sonuçları:</h3>
+            <div id="guess-list">
+                </div>
+        </div>
+
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+
+    <script>
+        const socket = io();
+
+        let myGuessSent = false;
+        let playerIDs = []; // Sunucudan gelen oyuncu ID'lerini tutmak için
+
+        const statusElement = document.getElementById('status');
+        const guessListElement = document.getElementById('guess-list');
+        const guessButton = document.getElementById('guess-button');
+        const guessInput = document.getElementById('guess');
+        const playerIDElement = document.getElementById('player-id');
+        const playerCountElement = document.getElementById('player-count');
+
+        socket.on('connect', () => {
+            playerIDElement.textContent = socket.id.substring(0, 8) + '...';
+        });
+
+        function sendGuess() {
+            const guessValue = guessInput.value;
+            if (guessValue !== '' && !myGuessSent) {
+                // Tahmin sadece bir sayı olarak gönderiliyor
+                socket.emit('makeGuess', { guess: guessValue });
+            } else if (myGuessSent) {
+                alert('Zaten bu turda tahmin yaptınız!');
+            } else {
+                alert('Lütfen bir sayı girin.');
+            }
+        }
+        
+        guessInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendGuess();
+            }
+        });
+
+        // ------------------------------------
+        // Sunucudan gelen kendi tahminimizin alındığı onayı
+        // ------------------------------------
+        socket.on('guessReceived', (data) => {
+            statusElement.textContent = 'Tahmininiz gönderildi: ' + data.guess + '. Rakip bekleniyor...';
+            guessButton.disabled = true;
+            guessInput.disabled = true;
+            myGuessSent = true;
+
+            guessListElement.innerHTML = `<div class="guess-item"><strong>Siz</strong> tahmininizi yaptınız. Rakip bekleniyor...</div>`;
+        });
+
+        // Oyuncu listesi güncellendiğinde (kimin 1, kimin 2 olduğunu belirlemek için)
+        socket.on('playerList', (pIDs) => {
+            playerIDs = pIDs;
+        });
+
+        // Yeni tur başladığında
+        socket.on('newRound', (data) => {
+            statusElement.style.color = '#007bff';
+            statusElement.textContent = data.message;
+            guessListElement.innerHTML = ''; 
+            guessButton.disabled = false;
+            guessInput.disabled = false;
+            guessInput.value = '';
+            myGuessSent = false;
+        });
+
+        // Oyuncu sayısı güncellendiğinde
+        socket.on('playerCountUpdate', (data) => {
+            playerCountElement.textContent = data.count;
+            if (data.count < 2) {
+                statusElement.style.color = '#dc3545';
+                statusElement.textContent = 'Oyun başlaması için ikinci oyuncu bekleniyor...';
+            }
+        });
+
+        // Oyun bittiğinde (sonuçlar geldiğinde)
+        socket.on('gameOver', (data) => {
+            const isMatch = data.guesses[data.playerIDs[0]] === data.guesses[data.playerIDs[1]];
+            statusElement.style.color = isMatch ? '#28a745' : '#dc3545'; // Eşleşirse yeşil, değilse kırmızı
+            statusElement.innerHTML = `
+                <span style="font-size: 1.2em;">${data.message}</span><br>
+                Yeni tur 5 saniye içinde başlıyor...
+            `;
+            
+            // Tahminleri etiketlemek için ID'leri kullanalım
+            const p1ID = data.playerIDs[0];
+            const p2ID = data.playerIDs[1];
+            
+            // Hangi oyuncunun kendi ID'miz olduğunu bulalım
+            const p1Label = (p1ID === socket.id) ? 'SİZ' : 'Rakip';
+            const p2Label = (p2ID === socket.id) ? 'SİZ' : 'Rakip';
+
+            // Tahminleri göster (Oyuncu 1 / Oyuncu 2 etiketini kullanacağız)
+            guessListElement.innerHTML = `
+                <div class="guess-item">
+                    <strong>1. OYUNCU (ID: ${p1ID.substring(0, 4)}...):</strong> 
+                    <span style="font-weight: bold; color: ${p1Label === 'SİZ' ? '#007bff' : '#6c757d'};">${data.guesses[p1ID]}</span>
+                </div>
+                <div class="guess-item">
+                    <strong>2. OYUNCU (ID: ${p2ID.substring(0, 4)}...):</strong> 
+                    <span style="font-weight: bold; color: ${p2Label === 'SİZ' ? '#007bff' : '#6c757d'};">${data.guesses[p2ID]}</span>
+                </div>
+                <hr>
+                <div class="guess-item">
+                    <strong>SONUÇ:</strong> ${isMatch ? "EŞLEŞME VAR" : "EŞLEŞME YOK"}
+                </div>
+            `;
+            
+            guessButton.disabled = true;
+            guessInput.disabled = true;
+        });
+
+        socket.on('error', (message) => {
+            alert('Hata: ' + message);
+            guessButton.disabled = false; 
+            guessInput.disabled = false;
+            myGuessSent = false;
+        });
+        
+        socket.on('resetGame', (message) => {
+            statusElement.style.color = '#dc3545';
+            statusElement.textContent = message;
+            guessListElement.innerHTML = '';
+            guessButton.disabled = true;
+            guessInput.disabled = true;
+            myGuessSent = false;
+        });
+    </script>
+</body>
+</html>
